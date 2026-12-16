@@ -8,9 +8,12 @@ import android.content.IntentFilter
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Bundle
+import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -29,6 +32,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var db: Db
     private val io = Executors.newSingleThreadExecutor()
 
+    private val pozycje = mutableListOf<Codes.Pozycja>()
+
     private lateinit var status: TextView
     private lateinit var logView: TextView
     private lateinit var code: EditText
@@ -37,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spBtn: Spinner
     private lateinit var spCh: Spinner
     private lateinit var search: EditText
+    private lateinit var positionsBox: LinearLayout
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
@@ -64,6 +70,7 @@ class MainActivity : AppCompatActivity() {
         spBtn = findViewById(R.id.spBtn)
         spCh = findViewById(R.id.spCh)
         search = findViewById(R.id.search)
+        positionsBox = findViewById(R.id.positions)
 
         spModel.adapter = adapter(Codes.MODELE.map { it.first })
         spBank.adapter = adapter((1..3).map { it.toString() })
@@ -72,14 +79,15 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnConnect).setOnClickListener { connect() }
         findViewById<Button>(R.id.btnSearch).setOnClickListener { doSearch() }
+        findViewById<Button>(R.id.btnAdd).setOnClickListener { addPosition() }
         findViewById<Button>(R.id.btnProgram).setOnClickListener { doProgram() }
         findViewById<Button>(R.id.btnSerial).setOnClickListener { doSerial() }
 
         val filter = IntentFilter(ACTION_USB)
         ContextCompat.registerReceiver(this, usbReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
-        log("Start. Podłącz GPROG przez przejściówkę OTG i kliknij „Połącz GPROG”.")
-        // jeśli uruchomiono z podłączonym urządzeniem (USB_DEVICE_ATTACHED)
+        renderPositions()
+        log("Podłącz GPROG przez OTG i kliknij „Połącz GPROG”.")
         intent?.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)?.let { tryDevice(it) }
     }
 
@@ -93,12 +101,12 @@ class MainActivity : AppCompatActivity() {
     private fun adapter(items: List<String>): ArrayAdapter<String> =
         ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
 
+    private fun selected(sp: Spinner): Int = (sp.selectedItem as? String)?.toIntOrNull() ?: 1
+
+    // ---------- połączenie ----------
     private fun connect() {
         val d = gprog.findDevice()
-        if (d == null) {
-            log("Nie znaleziono GPROG. Sprawdź przejściówkę OTG i wtyk programatora.")
-            setStatus(false); return
-        }
+        if (d == null) { log("Nie znaleziono GPROG. Sprawdź przejściówkę OTG i wtyk."); setStatus(false); return }
         tryDevice(d)
     }
 
@@ -114,29 +122,68 @@ class MainActivity : AppCompatActivity() {
 
     private fun openDevice(d: UsbDevice) {
         val err = gprog.open(d)
-        if (err == null) {
-            log("Połączono z GPROG ✓")
-            setStatus(true)
-        } else {
-            log("Błąd połączenia: $err")
-            setStatus(false)
-        }
+        if (err == null) { log("Połączono z GPROG ✓"); setStatus(true) }
+        else { log("Błąd połączenia: $err"); setStatus(false) }
     }
 
     private fun setStatus(ok: Boolean) {
         status.text = if (ok) "GPROG: połączony ✓" else "GPROG: niepodłączony"
     }
 
-    private fun selected(sp: Spinner): Int = (sp.selectedItem as? String)?.toIntOrNull() ?: 1
+    // ---------- pozycje (banki) ----------
+    private fun addPosition() {
+        val kod = code.text.toString().trim().uppercase(Locale.ROOT)
+        if (kod.length != 4) { log("Kod musi mieć 4 znaki (np. 3358)."); return }
+        val bank = selected(spBank)
+        pozycje.removeAll { it.bank == bank }
+        if (pozycje.size >= 3) { log("Maksymalnie 3 banki na pilocie."); return }
+        pozycje.add(Codes.Pozycja(bank, kod, selected(spBtn), selected(spCh)))
+        pozycje.sortBy { it.bank }
+        renderPositions()
+        log("Dodano: bank $bank • kod $kod • przyc. ${selected(spBtn)} • kan. ${selected(spCh)}")
+        code.setText("")
+    }
 
+    private fun renderPositions() {
+        positionsBox.removeAllViews()
+        if (pozycje.isEmpty()) {
+            val t = TextView(this)
+            t.text = "Brak pozycji. Dodaj powyżej albo wybierz obiekt z bazy."
+            t.textSize = 12f
+            t.setTextColor(0xFF888888.toInt())
+            positionsBox.addView(t)
+            return
+        }
+        for (p in pozycje) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(0, 6, 0, 6)
+            val label = TextView(this)
+            label.text = "Bank ${p.bank}  •  kod ${p.kod}  •  przyc. ${p.przycisk}  •  kan. ${p.kanal}"
+            label.textSize = 14f
+            label.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val del = Button(this)
+            del.text = "Usuń"
+            del.setOnClickListener { pozycje.remove(p); renderPositions() }
+            row.addView(label)
+            row.addView(del)
+            positionsBox.addView(row)
+        }
+    }
+
+    // ---------- akcje GPROG ----------
     private fun doProgram() {
         if (!gprog.isOpen()) { log("Najpierw połącz GPROG."); return }
         val model = spModel.selectedItem as String
-        val kod = code.text.toString().trim().uppercase(Locale.ROOT)
-        if (kod.length != 4) { log("Kod musi mieć 4 znaki (np. 3358)."); return }
-        val bank = selected(spBank); val btn = selected(spBtn); val ch = selected(spCh)
-        log("Programuję: model=$model kod=$kod bank=$bank przycisk=$btn kanał=$ch …")
-        val report = Codes.buildReport(model, kod, bank, btn, ch)
+        val lista: List<Codes.Pozycja> = if (pozycje.isNotEmpty()) pozycje.toList() else {
+            val kod = code.text.toString().trim().uppercase(Locale.ROOT)
+            if (kod.length != 4) { log("Dodaj pozycję albo wpisz kod (4 znaki)."); return }
+            listOf(Codes.Pozycja(selected(spBank), kod, selected(spBtn), selected(spCh)))
+        }
+        val opis = lista.joinToString("; ") { "b${it.bank}:${it.kod}" }
+        log("Programuję $model — $opis …")
+        val report = Codes.buildReportMulti(model, lista)
         io.execute {
             val r = gprog.programRaw(report)
             runOnUiThread { log((if (r.ok) "✓ " else "✗ ") + r.msg) }
@@ -152,9 +199,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- baza ----------
     private fun doSearch() {
         val q = search.text.toString().trim()
-        if (q.length < 2) { log("Wpisz co najmniej 2 znaki do wyszukania."); return }
+        if (q.length < 2) { log("Wpisz co najmniej 2 znaki."); return }
         io.execute {
             val res = db.search(q)
             runOnUiThread {
@@ -172,7 +220,7 @@ class MainActivity : AppCompatActivity() {
     private fun fillFrom(o: Obiekt) {
         code.setText(o.kod.uppercase(Locale.ROOT))
         selectValue(spBank, o.bank); selectValue(spBtn, o.przycisk); selectValue(spCh, o.kanal)
-        log("Wczytano z bazy: ${o.nazwa} (kod ${o.kod}, bank ${o.bank}, przyc. ${o.przycisk}, kan. ${o.kanal})")
+        log("Wczytano z bazy: ${o.nazwa} — kod ${o.kod}. Kliknij „Dodaj do listy” (lub od razu „Programuj pilota”).")
     }
 
     private fun selectValue(sp: Spinner, value: Int) {
@@ -183,8 +231,6 @@ class MainActivity : AppCompatActivity() {
     private fun log(msg: String) {
         val line = "[${ts.format(Date())}] $msg"
         logView.append(line + "\n")
-        try {
-            File(getExternalFilesDir(null), "galactic_log.txt").appendText(line + "\n")
-        } catch (_: Exception) {}
+        try { File(getExternalFilesDir(null), "galactic_log.txt").appendText(line + "\n") } catch (_: Exception) {}
     }
 }

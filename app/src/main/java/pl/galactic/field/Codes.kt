@@ -63,6 +63,39 @@ object Codes {
         return buf
     }
 
+    /** Jedna pozycja do zaprogramowania: bank + kod + przycisk + kanał. */
+    data class Pozycja(val bank: Int, val kod: String, val przycisk: Int, val kanal: Int)
+
+    /**
+     * Ramka z wieloma bankami naraz (max 3, po jednym kodzie na bank) — jak w wersji PC.
+     */
+    fun buildReportMulti(model: String, pozycje: List<Pozycja>): ByteArray {
+        val plen = plenFor(model)
+        val buf = ByteArray(REPORT_LEN)
+        buf[0] = CMD_PROGRAM.toByte()
+        buf[2] = plen.toByte()
+        buf[3] = plen.toByte()
+        buf[4] = 0x01
+        for (slot in 0..2) {
+            val off = 8 + slot * 4
+            buf[off] = 0xFF.toByte()
+            buf[off + 1] = 0xFF.toByte()
+        }
+        for (p in pozycje) {
+            val slot = (p.bank - 1).coerceIn(0, 2)
+            val off = 8 + slot * 4
+            val (hi, lo) = codeToBytes(p.kod)
+            buf[off] = hi.toByte()
+            buf[off + 1] = lo.toByte()
+            val bmask = if (p.przycisk >= 1) (1 shl (p.przycisk - 1)) else 0
+            buf[5 + slot] = (buf[5 + slot].toInt() or (bmask and 0xFF)).toByte()
+            val cmask = if (p.kanal >= 1) (1 shl (p.kanal - 1)) else 0
+            buf[off + 2] = (cmask and 0xFF).toByte()
+            buf[off + 3] = ((cmask shr 8) and 0xFF).toByte()
+        }
+        return buf
+    }
+
     /** Numer seryjny = 3 bajty (24-bit) LE w [6..8] ramki statusu 0x81. */
     fun readSerial(frame: ByteArray): Int? {
         if (frame.size >= 9 && (frame[0].toInt() and 0xFF) == CMD_STATUS) {
