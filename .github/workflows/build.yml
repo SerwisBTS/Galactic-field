@@ -29,11 +29,17 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          SETTINGS=$(find . -name settings.gradle -not -path '*/.git/*' | head -1)
+          if [ -z "$SETTINGS" ]; then echo "Nie znaleziono settings.gradle w repo!"; exit 1; fi
+          DIR=$(dirname "$SETTINGS")
+          echo "Buduję w katalogu: $DIR"
+          cd "$DIR"
+          gradle assembleDebug --no-daemon --stacktrace
 
       - name: Wyślij APK jako artefakt
         uses: actions/upload-artifact@v4
         with:
           name: GalacticPolowy-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: '**/app/build/outputs/apk/debug/*.apk'
           if-no-files-found: error
