@@ -55,11 +55,11 @@ object Codes {
         val (hi, lo) = codeToBytes(kod)
         buf[off] = hi.toByte()
         buf[off + 1] = lo.toByte()
-        val bmask = if (przycisk >= 1) (1 shl (przycisk - 1)) else 0
-        buf[5 + slot] = (buf[5 + slot].toInt() or (bmask and 0xFF)).toByte()
         val cmask = if (kanal >= 1) (1 shl (kanal - 1)) else 0
-        buf[off + 2] = (cmask and 0xFF).toByte()
-        buf[off + 3] = ((cmask shr 8) and 0xFF).toByte()
+        buf[5 + slot] = (buf[5 + slot].toInt() or (cmask and 0xFF)).toByte()
+        val bmask = (if (przycisk >= 1) (1 shl (4 * (przycisk - 1))) else 0) and 0xFFFF
+        buf[off + 2] = (bmask and 0xFF).toByte()
+        buf[off + 3] = ((bmask shr 8) and 0xFF).toByte()
         return buf
     }
 
@@ -87,11 +87,13 @@ object Codes {
             val (hi, lo) = codeToBytes(p.kod)
             buf[off] = hi.toByte()
             buf[off + 1] = lo.toByte()
-            val bmask = if (p.przycisk >= 1) (1 shl (p.przycisk - 1)) else 0
-            buf[5 + slot] = (buf[5 + slot].toInt() or (bmask and 0xFF)).toByte()
+            // KANAŁ -> nagłówek [5+slot], bit na kanał (kanał 1 = 0x01)
             val cmask = if (p.kanal >= 1) (1 shl (p.kanal - 1)) else 0
-            buf[off + 2] = (cmask and 0xFF).toByte()
-            buf[off + 3] = ((cmask shr 8) and 0xFF).toByte()
+            buf[5 + slot] = (buf[5 + slot].toInt() or (cmask and 0xFF)).toByte()
+            // PRZYCISK -> pole banku [off+2..3], PÓŁBAJT na przycisk: n -> 1<<(4*(n-1)), 16-bit LE
+            val bmask = (if (p.przycisk >= 1) (1 shl (4 * (p.przycisk - 1))) else 0) and 0xFFFF
+            buf[off + 2] = (bmask and 0xFF).toByte()
+            buf[off + 3] = ((bmask shr 8) and 0xFF).toByte()
         }
         return buf
     }
